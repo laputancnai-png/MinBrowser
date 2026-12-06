@@ -25,6 +25,8 @@ const PW = 'correct horse battery staple';
 const PW2 = 'new master password 2026';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// A 1×1 PNG, for the "save image as" test.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 let failures = 0;
 let total = 0;
 function check(name, ok, detail = '') {
@@ -45,6 +47,10 @@ function startServer() {
     };
     if (url.pathname === '/login')
       return html(page('Login Page', '<form method="post" action="/welcome"><input name="user" autocomplete="username" id="u"><input type="password" name="pw" id="p"><button id="go">Sign in</button></form>'));
+    if (url.pathname === '/pic.png') {
+      res.writeHead(200, { 'content-type': 'image/png' });
+      return res.end(PNG);
+    }
     if (url.pathname === '/findme') return html(page('Find Me', '<p>An apple a day.</p><p>Another apple here.</p><div style="height:3000px"></div><p>The last apple is far down.</p>'));
     if (url.pathname === '/english')
       return html(
@@ -61,7 +67,7 @@ function startServer() {
       );
     if (url.pathname === '/chinese') return html(page('中文网页', '<p>这是一个中文网页，介绍隐私浏览器。Home About Contact</p><p>内容都是中文的，不需要翻译。我们重视你的隐私和数据安全。</p>'));
     if (url.pathname === '/links')
-      return html(page('Links Page', '<p><a id="l" href="/page/41" style="display:block;width:200px;height:40px">Go to page 41</a></p><p><input id="f" style="width:200px;height:30px"></p><p id="t">plain text here</p>'));
+      return html(page('Links Page', '<p><a id="l" href="/page/41" style="display:block;width:200px;height:40px">Go to page 41</a></p><p><input id="f" style="width:200px;height:30px"></p><p id="t">plain text here</p><p><img id="pic" src="/pic.png" width="120" height="80" alt="pic"></p>'));
     if (url.pathname === '/login2') return html(page('Two Step Login', '<form action="/login2/pw" method="get"><input type="email" name="email" id="e" autocomplete="username" placeholder="邮箱"><button id="next">下一步</button></form>'));
     if (url.pathname === '/login2/pw') return html(page('Two Step Password', `<p>账号：${(url.searchParams.get('email') || '').replace(/[<>&"]/g, '')}</p><form method="post" action="/welcome"><input type="password" id="p" autocomplete="current-password"><button id="go">登录</button></form>`));
     if (url.pathname === '/login4') return html(page('Aeries Style', '<form method="post" action="/welcome"><input type="text" id="portalAccountUsername" name="portalAccountUsername" placeholder="Email Address"><a href="#" id="next" onclick="document.getElementById(&quot;pwSection&quot;).style.display=&quot;block&quot;;this.style.display=&quot;none&quot;;return false">Next</a><div id="pwSection" style="display:none"><input type="password" id="portalAccountPassword" name="portalAccountPassword"><button id="LoginButton">Sign In</button></div></form>'));
@@ -771,6 +777,32 @@ async function contextMenu() {
   );
   check('link opens in the split view', panes.length === 2 && panes.some((u) => u.endsWith('/links')) && panes.some((u) => u.endsWith('/page/41')), JSON.stringify(panes));
   await cmd('unsplit');
+
+  // Save image as…: always asks where, then saves exactly that image there.
+  const saved = path.join(TMP, 'saved-picture.png');
+  await app.evaluate(({ dialog }, file) => {
+    globalThis.__saveAsked = [];
+    dialog.showSaveDialogSync = (_win, opts) => {
+      globalThis.__saveAsked.push(opts.defaultPath);
+      return file;
+    };
+  }, saved);
+  labels = await rightClick('pic');
+  check('right-clicking an image offers "save image as"', labels?.includes('图片另存为…') && labels?.includes('复制图片'), JSON.stringify(labels));
+  await choose('图片另存为…');
+  for (let i = 0; i < 30 && !fs.existsSync(saved); i++) await wait(100);
+  await wait(300);
+  const asked = await app.evaluate(() => globalThis.__saveAsked);
+  check('"save image as" asks where to save, suggesting the image name', asked.length === 1 && asked[0].endsWith('pic.png'), JSON.stringify(asked));
+  check('the image is saved where chosen, unchanged', fs.existsSync(saved) && fs.readFileSync(saved).equals(PNG));
+  await app.evaluate(({ dialog }) => {
+    dialog.showSaveDialogSync = () => undefined;
+  });
+  const before2 = fs.readdirSync(TMP).length;
+  await rightClick('pic');
+  await choose('图片另存为…');
+  await wait(800);
+  check('cancelling "save image as" saves nothing', fs.readdirSync(TMP).length === before2);
 
   // Middle-click opens a background tab without any menu.
   const before = (await tabs()).length;

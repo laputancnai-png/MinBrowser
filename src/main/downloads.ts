@@ -1,4 +1,4 @@
-import { app, DownloadItem, Session, shell } from 'electron';
+import { app, DownloadItem, Session, shell, WebContents } from 'electron';
 import { existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 
@@ -30,13 +30,25 @@ export function uniquePath(dir: string, filename: string, exists: (p: string) =>
 export class DownloadManager {
   private items = new Map<number, { item: DownloadItem; info: DownloadInfo }>();
   private nextId = 1;
+  /** Addresses saved with "Save as…": these always ask where to save. url → when asked. */
+  private readonly saveAsRequests = new Map<string, number>();
 
   constructor(
     session: Session,
     private readonly options: () => { dir: string | null; ask: boolean },
     private readonly changed: () => void,
+    /** Ask where to save; null = the user cancelled. */
+    private readonly chooseSavePath: (defaultPath: string) => string | null,
   ) {
     session.on('will-download', (_e, item) => this.track(item));
+  }
+
+  /** "Save image as…" / "Save link as…": download `url`, asking where to save it. */
+  saveAs(wc: WebContents, url: string): void {
+    const now = Date.now();
+    for (const [u, at] of this.saveAsRequests) if (now - at > 60_000) this.saveAsRequests.delete(u);
+    this.saveAsRequests.set(url, now);
+    wc.downloadURL(url);
   }
 
   list(): DownloadInfo[] {
@@ -81,8 +93,15 @@ export class DownloadManager {
   private track(item: DownloadItem): void {
     const { dir, ask } = this.options();
     const folder = dir ?? app.getPath('downloads');
-    if (ask) {
-      item.setSaveDialogOptions({ defaultPath: join(folder, basename(item.getFilename())) });
+    const requested = item.getURLChain()[0] ?? item.getURL();
+    const saveAs = this.saveAsRequests.delete(requested);
+    if (ask || saveAs) {
+      const chosen = this.chooseSavePath(uniquePath(folder, item.getFilename()));
+      if (!chosen) {
+        item.cancel();
+        return;
+      }
+      item.setSavePath(chosen);
     } else {
       item.setSavePath(uniquePath(folder, item.getFilename()));
     }

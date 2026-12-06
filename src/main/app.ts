@@ -500,6 +500,11 @@ export class BrowserApp {
       web,
       () => ({ dir: this.config?.get().downloadDir ?? null, ask: this.config?.get().askDownloadLocation ?? false }),
       () => this.emit(),
+      (defaultPath) => {
+        if (!this.win) return null;
+        const chosen = dialog.showSaveDialogSync(this.win, { title: '保存到', defaultPath });
+        return chosen ?? null;
+      },
     );
     this.registerTabIpc();
 
@@ -1234,7 +1239,7 @@ export class BrowserApp {
         openInSplit: (url) => tabs.openInSplit(url, tab.id),
         copyText: (text) => clipboard.writeText(text),
         copyImage: () => wc.copyImageAt(params.x, params.y),
-        download: (url) => wc.downloadURL(url),
+        download: (url) => this.downloads?.saveAs(wc, url),
         search: (text) => tabs.create(searchUrl(text), { transition: 'link', openerId: tab.id }),
         edit: (action) => wc[action](),
         back: () => wc.navigationHistory.goBack(),
